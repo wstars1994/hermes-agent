@@ -163,18 +163,31 @@ def module_renames(repo: Path, commit: str) -> dict[str, str]:
 
 
 def config_keys(root: Path) -> frozenset[str]:
-    """Every dotted key path of ``DEFAULT_CONFIG`` (``agent``, ``agent.max_turns``, ...), read by AST."""
+    """Every dotted key path of ``DEFAULT_CONFIG`` (``agent``, ``agent.max_turns``, ...), read by AST.
+
+    A ``**NAME`` entry is resolved against the package's top-level ``NAME = {...}`` (large sections
+    live in sibling modules but still nest under their DEFAULT_CONFIG position).
+    """
     keys: set[str] = set()
-    for path in git(root, "ls-files", "*hermes_cli/config_defaults.py").split():
-        body = ast.parse((root / path).read_text(encoding="utf-8-sig")).body
-        pending = [("", node.value) for node in body if isinstance(node, ast.Assign)
-                   and any(getattr(target, "id", None) == "DEFAULT_CONFIG" for target in node.targets)]
-        while pending:
-            prefix, value = pending.pop()
-            for key, item in zip(getattr(value, "keys", ()), getattr(value, "values", ())):
-                if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    keys.add(prefix + key.value)
-                    pending.append((f"{prefix}{key.value}.", item))
+    trees = [ast.parse((root / path).read_text(encoding="utf-8-sig")).body
+             for path in git(root, "ls-files", "*hermes_cli/config_defaults*.py",
+                             "*hermes_cli/config_defaults", "*hermes_cli/config_defaults/*").split()]
+    spreads = {
+        target.id: node.value
+        for body in trees for node in body if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Dict)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    pending = [("", node.value) for body in trees for node in body if isinstance(node, ast.Assign)
+               and any(getattr(target, "id", None) == "DEFAULT_CONFIG" for target in node.targets)]
+    while pending:
+        prefix, value = pending.pop()
+        for key, item in zip(getattr(value, "keys", ()), getattr(value, "values", ())):
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                keys.add(prefix + key.value)
+                pending.append((f"{prefix}{key.value}.", item))
+            elif key is None and isinstance(item, ast.Name) and item.id in spreads:
+                pending.append((prefix, spreads[item.id]))
     return frozenset(keys)
 
 

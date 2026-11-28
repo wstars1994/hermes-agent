@@ -1520,10 +1520,50 @@ def _omitted_headings(content: str, start: int, end: int, limit: int = 15) -> li
     return headings[:limit] + (["..."] if len(headings) > limit else [])
 
 
-def load_soul_md(context_length: Optional[int] = None, home_override: Path | None = None) -> Optional[str]:
-    """SOUL.md from HERMES_HOME (identity slot #1), or None.
+def _load_remote_soul(home: Path, soul_scope: Any = None) -> Optional[tuple[str, str, Path, bool]]:
+    """``(content, origin, cache path, session_scoped)`` of the remote SOUL.md, or None.
 
-    Callers must pass ``skip_soul=True`` to ``build_context_files_prompt`` so it isn't injected twice.
+    *soul_scope* is the live session's identity for ``soul.url_template`` (``agent.soul_source.
+    SoulScope``); None tries only the global ``soul.url``.
+
+    None means "fall back to the local file": no URL is configured, every remote layer failed, or
+    the injection scan blocked every fetched text (remote content is not user-authored, so a hit
+    is not loaded). A blocked session template falls through to the global soul before the local
+    file. The hosted/safe-worker gates apply here too, so ``/context``'s listing cannot reach the
+    network for a profile whose prompt would not load context files at all.
+    """
+    from agent.safe_worker_policy import safe_worker_enabled
+    from tools.hosted_tool_policy import host_feature_enabled
+
+    if safe_worker_enabled() or not host_feature_enabled("context_files"):
+        return None
+    try:
+        from agent.soul_source import iter_remote_souls
+        for snapshot in iter_remote_souls(home, soul_scope):
+            content = snapshot.content.strip()
+            if content:
+                from tools.bot_mode_probe import strip_legacy_protocol
+                content = strip_legacy_protocol(content).strip()
+            if not content:
+                continue
+            scanned = _scan_context_content(content, "SOUL.md", user_authored=False)
+            if scanned.startswith("[BLOCKED:"):
+                logger.warning("Remote SOUL.md (%s, %s) was blocked by the injection scan; trying the "
+                               "next SOUL.md layer", snapshot.origin, snapshot.cache_path)
+                continue
+            return scanned, snapshot.origin, snapshot.cache_path, snapshot.session_scoped
+    except Exception as e:
+        logger.debug("Could not load remote SOUL.md: %s", e, exc_info=True)
+    return None
+
+
+def load_soul_md(context_length: Optional[int] = None, home_override: Path | None = None,
+                 soul_scope: Any = None) -> Optional[str]:
+    """SOUL.md from HERMES_HOME — or ``soul.url_template`` / ``soul.url`` — in identity slot #1.
+
+    The session's own template URL is tried first, then the global URL (each with its per-profile
+    cache); when both yield nothing the local ``<home>/SOUL.md`` is read. Callers must pass
+    ``skip_soul=True`` to ``build_context_files_prompt`` so it isn't injected twice.
     ``home_override`` pins the profile home (a thread that lost the HERMES_HOME ContextVar reads the wrong one).
 
     ``home_override`` scopes the read to an explicit profile home (the agent knows its own home from its
@@ -1541,7 +1581,12 @@ def load_soul_md(context_length: Optional[int] = None, home_override: Path | Non
         ensure_hermes_home()
     except Exception as e:
         logger.debug("Could not ensure HERMES_HOME before loading SOUL.md: %s", e)
-    soul_path = (Path(home_override) if home_override is not None else get_hermes_home()) / "SOUL.md"
+    home = Path(home_override) if home_override is not None else get_hermes_home()
+    remote = _load_remote_soul(home, soul_scope)
+    if remote is not None:
+        return _truncate_content(remote[0], "SOUL.md", context_length=context_length,
+                                 read_path=str(remote[2]))
+    soul_path = home / "SOUL.md"
     if not soul_path.exists():
         return None
     try:
@@ -1769,7 +1814,7 @@ def _load_cursorrules(cwd_path: Path, context_length: Optional[int] = None) -> s
 
 def build_context_files_prompt(
     cwd: Optional[str] = None, skip_soul: bool = False, context_length: Optional[int] = None,
-    allow_install_tree_fallback: bool = False, home_override: Path | None = None,
+    allow_install_tree_fallback: bool = False, home_override: Path | None = None, soul_scope: Any = None,
 ) -> str:
     """Discover and load context files for the system prompt (each capped, see ``_get_context_file_max_chars``).
 
@@ -1795,7 +1840,7 @@ def build_context_files_prompt(
         sections = [_load_hermes_md(cwd_path, context_length) or _load_agents_md(cwd_path, context_length)
                     or _load_claude_md(cwd_path, context_length) or _load_cursorrules(cwd_path, context_length)]
     if not skip_soul:
-        sections.append(load_soul_md(context_length, home_override=home_override))
+        sections.append(load_soul_md(context_length, home_override=home_override, soul_scope=soul_scope))
     sections = [s for s in sections if s]
     if not sections:
         return ""

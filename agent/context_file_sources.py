@@ -1,15 +1,20 @@
 """Per-file manifest of the context/instruction files behind the ``/context`` "Rules" figure.
 
-Read-only: enumerates the same candidates ``build_context_files_prompt`` loads (through
+Enumerates the same candidates ``build_context_files_prompt`` loads (through
 ``agent.prompt_builder.discover_context_files`` — one discovery walk, so the listing cannot drift from the
 prompt) and reports, per file, its size and whether it was loaded, truncated over the context-file cap,
 shadowed by a higher-priority context type, blocked by the injection scan (or, for the user's own SOUL.md,
 flagged but loaded), empty/unreadable, skipped by the containment check, or suppressed by the install-tree guard. Nothing here builds a prompt or touches the truncation-warning ContextVar, so it
-is free of cache impact.
+is free of prompt-cache impact; the one side effect is the remote SOUL.md cache refresh a configured
+``soul.url`` needs.
 
 Approximations (the manifest re-derives, it does not re-render): the truncation check sizes the raw
 ``## label`` section, so a .hermes.md whose YAML frontmatter the builder strips can read a few chars larger
 here, and the AGENTS.md directory-chain cap (applied to the merged chain after per-file caps) is not modelled.
+A configured ``soul.url_template`` / ``soul.url`` is resolved through the same per-URL, per-profile
+cache as the builder (so this may revalidate over the network after its TTL), and is listed as
+``SOUL.md (remote|cache)`` — prefixed ``session`` when the session template supplied it; the local
+file appears only when the remote layers yielded nothing.
 """
 
 from __future__ import annotations
@@ -60,7 +65,7 @@ def _loaded_status(content: str, rendered_len: int, max_chars: int, user_authore
 
 def list_context_file_sources(
     cwd: Optional[str] = None, context_length: Optional[int] = None, allow_install_tree_fallback: bool = False,
-    home_override: Path | None = None, skip_soul: bool = False,
+    home_override: Path | None = None, skip_soul: bool = False, soul_scope: Any = None,
 ) -> list[dict[str, Any]]:
     """One dict per context file Hermes considered, in the builder's priority order.
 
@@ -89,13 +94,22 @@ def list_context_file_sources(
         sources.append(_entry(label, path, content, status))
 
     if not skip_soul:
+        # SOUL.md is listed the way the builder loads it: a configured soul.url (or its cache)
+        # wins, and the local file is reported only when the remote layers yielded nothing.
         home = Path(home_override) if home_override is not None else _pb.get_hermes_home()
-        soul_path = home / "SOUL.md"
-        if _pb._exists_or_denied(soul_path):
-            content = _pb._read_context_file(soul_path) or ""  # None only with a containment root
-            status = (_loaded_status(content, len(content), max_chars, user_authored=True) if content
-                      else _empty_status(soul_path))
-            sources.append(_entry("SOUL.md", soul_path, content, status))
+        remote = _pb._load_remote_soul(home, soul_scope)
+        if remote is not None:
+            content, origin, cache_path, session_scoped = remote
+            label = f"SOUL.md (session {origin})" if session_scoped else f"SOUL.md ({origin})"
+            sources.append(_entry(label, cache_path, content,
+                                  _loaded_status(content, len(content), max_chars)))
+        else:
+            soul_path = home / "SOUL.md"
+            if _pb._exists_or_denied(soul_path):
+                content = _pb._read_context_file(soul_path) or ""  # None only with a containment root
+                status = (_loaded_status(content, len(content), max_chars, user_authored=True) if content
+                          else _empty_status(soul_path))
+                sources.append(_entry("SOUL.md", soul_path, content, status))
     return sources
 
 
@@ -105,6 +119,7 @@ def context_file_sources_for_agent(agent: Any) -> list[dict[str, Any]]:
     if getattr(agent, "skip_context_files", False):
         return []
     from agent.runtime_cwd import resolve_context_cwd
+    from agent.soul_source import scope_for_agent
     from agent.system_prompt import _agent_home
     launch_artifact = getattr(agent, "_context_cwd_is_launch_artifact", False)
     cwd = resolve_context_cwd(include_session_override=not launch_artifact)
@@ -112,6 +127,7 @@ def context_file_sources_for_agent(agent: Any) -> list[dict[str, Any]]:
     return list_context_file_sources(
         cwd=str(cwd) if cwd is not None else None, context_length=ctx_len if isinstance(ctx_len, int) else None,
         allow_install_tree_fallback=getattr(agent, "platform", None) in ("cli", "tui"), home_override=_agent_home(agent),
+        soul_scope=scope_for_agent(agent),
     )
 
 

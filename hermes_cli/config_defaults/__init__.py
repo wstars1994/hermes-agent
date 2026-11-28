@@ -1,9 +1,11 @@
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
-Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
-docs of config.yaml.
+Pure-data leaf package — must not import from hermes_cli.config. Comments are the user-facing
+docs of config.yaml. ``context_files.py`` holds the context-file caps/timeout and the remote
+SOUL.md block merged into DEFAULT_CONFIG.
 """
 
+from hermes_cli.config_defaults.context_files import CONTEXT_DEFAULTS
 from hermes_cli.config_defaults_auxiliary import _aux
 from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
 
@@ -503,13 +505,8 @@ DEFAULT_CONFIG = {
         "retention_days": 7,
         "min_interval_hours": 24,
     },
-    # Hard cap (chars) for one auto-loaded context file (SOUL.md, AGENTS.md, CLAUDE.md, .hermes.md,
-    # .cursorrules) before head/tail truncation. null = scale with the model's context window (floor
-    # 20K, ceiling 500K); a positive int pins a fixed cap. Separate from read_file limits.
-    "context_file_max_chars": None,
-    # Seconds to wait for a single context file read before skipping it with a warning. Guards startup
-    # against network-backed filesystems (iCloud Drive, OneDrive, NFS) that can block a cold read.
-    "context_file_read_timeout": 5.0,
+    # Context-file caps/timeout and the remote SOUL.md source (see context_files.py for the why).
+    **CONTEXT_DEFAULTS,
     # Max chars per read_file call; larger reads are rejected with offset+limit guidance. 100K chars
     # ≈ 25–35K tokens.
     "file_read_max_chars": 100_000,

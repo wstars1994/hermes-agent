@@ -573,12 +573,19 @@ def _memory_parts(agent: Any) -> list[str]:
     return parts
 
 
+def _soul_scope(agent: Any) -> Any:
+    """The session identity ``soul.url_template`` interpolates (chat id, platform, ...)."""
+    from agent.soul_source import scope_for_agent
+    return scope_for_agent(agent)
+
+
 def _identity_parts(agent: Any, ctx_len: Optional[int]) -> tuple[list[str], bool]:
     """SOUL.md (primary identity; cron keeps the persona while skipping cwd
-    instructions, scoped to the agent's OWN home) or the default identity.
+    instructions, scoped to the agent's OWN home and session) or the default identity.
     Returns ``(parts, soul_loaded)``."""
     wants_soul = agent.load_soul_identity or not agent.skip_context_files
-    _soul_content = _pb.load_soul_md(ctx_len, home_override=_agent_home(agent)) if wants_soul else None
+    _soul_content = (_pb.load_soul_md(ctx_len, home_override=_agent_home(agent), soul_scope=_soul_scope(agent))
+                     if wants_soul else None)
     return ([_soul_content], True) if _soul_content else ([DEFAULT_AGENT_IDENTITY], False)
 
 
@@ -759,7 +766,8 @@ def _context_files_part(agent: Any, ctx_len: Optional[int], soul_loaded: bool) -
     cwd = resolve_context_cwd(include_session_override=not launch_artifact)
     return [_pb.build_context_files_prompt(
         cwd=cwd, skip_soul=soul_loaded, context_length=ctx_len,
-        allow_install_tree_fallback=agent.platform in ("cli", "tui"), home_override=_agent_home(agent))]
+        allow_install_tree_fallback=agent.platform in ("cli", "tui"), home_override=_agent_home(agent),
+        soul_scope=_soul_scope(agent))]
 
 
 def _join_tier(parts: list[Optional[str]]) -> str:

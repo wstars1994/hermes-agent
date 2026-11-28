@@ -976,6 +976,50 @@ Each context file read is also bounded by `context_file_read_timeout` (seconds, 
 context_file_read_timeout: 5.0
 ```
 
+## Remote SOUL.md
+
+The identity file can live outside the profile, either as one global file or one per conversation:
+
+```yaml
+soul:
+  url: https://example.com/hermes/SOUL.md                 # null = no global remote soul
+  url_template: https://example.com/souls/{chat_id}.md    # per-session, tried first
+  cache_ttl_seconds: 300                                  # 0 = revalidate on every session build
+```
+
+Both keys accept only `http://` / `https://` URLs. `url_template` interpolates the live session's
+identity — `{platform}`, `{chat_id}`, `{session_id}` and `{user_id}` — with each value
+percent-encoded, so a chat id can never add a path segment or host. The template is resolved once
+per session build and tried before `url`:
+
+- `{chat_id}` is the messaging conversation id — one soul per chat. In a private chat that is one
+  person; in a group, every member shares the chat's soul.
+- `{user_id}` is the sender's platform id, for one soul per person. In a group this only varies
+  per member when `group_sessions_per_user` gives each member their own session; a shared group
+  agent keeps the identity of whoever started it.
+- `{session_id}` is the Hermes session id and works on every surface, including the CLI/TUI where
+  there is no chat id.
+- A template whose referenced value is empty on this surface (for example `{chat_id}` on the CLI)
+  is skipped and `url` answers; a template with an unknown placeholder is ignored with a warning.
+
+The fetch is bounded by `context_file_read_timeout` (default `5.0` seconds), and a response larger
+than 1 MB is treated as a failed fetch. Every resolved URL has its own cache file under
+`<home>/cache/remote_soul/`, so changing the URL — or the chat — refetches immediately, and
+requests inside `cache_ttl_seconds` are served from that cache without touching the network.
+
+The fallback ladder is session cache → session URL → global cache → global URL → local `SOUL.md` →
+the built-in default identity. Until the first successful fetch, an offline machine pays one
+bounded wait at every session build; once a copy is cached, sessions inside the TTL never touch
+the network and later failures fall back to it, which is why the default TTL is not `0`.
+
+Remote content is treated as untrusted: the same prompt-injection scan that guards project context
+files runs on it, and a hit is **not** loaded — that layer is skipped (a blocked session soul falls
+through to the global soul). Once every remote layer is exhausted the loader drops to the local
+`SOUL.md` with a warning in the log. The local file keeps the user-authored trust class documented in
+[Context Files](./features/context-files.md). `/context` lists the effective source as
+`SOUL.md (session remote)` / `SOUL.md (session cache)` for a per-chat soul, `SOUL.md (remote)` /
+`SOUL.md (cache)` for the global one, or the local file when neither supplied the identity.
+
 ## File Read Safety
 
 Controls how much content a single `read_file` call can return. Reads that exceed the limit are rejected with an error telling the agent to use `offset` and `limit` for a smaller range. This prevents a single read of a minified JS bundle or large data file from flooding the context window.

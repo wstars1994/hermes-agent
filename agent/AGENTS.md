@@ -70,6 +70,10 @@ Adding one: register in that table (no `if name == ...` chain); `tools/todo_tool
   (`CONTEXT_FILE_MAX_CHARS` / dynamic cap from the context window / `context_file_max_chars`).
   Never load an install-tree `AGENTS.md` as project context (PR #64611); subdirectory hints reject
   paths outside the working dir so `~/.codex/AGENTS.md` / `~/.claude/CLAUDE.md` never mix in.
+  The identity slot may also come from `soul.url_template` (the session's `{platform}` /
+  `{chat_id}` / `{session_id}` / `{user_id}`) and then `soul.url` (`agent/soul_source.py`):
+  resolved once per session build behind a per-URL, per-profile cache, scanned as untrusted,
+  then the same local fallback.
 - **`_last_resolved_tool_names` is a process-global in `model_tools.py`.** `_run_single_child()`
   in `tools/delegate_tool.py` saves/restores it around subagent execution; code reading it may see
   a temporarily stale value during child runs.

@@ -32,10 +32,10 @@ $HERMES_HOME/SOUL.md
 - **SOUL.md is the agent's primary identity.** It occupies slot #1 in the system prompt, replacing the hardcoded default identity.
 - Hermes creates a starter `SOUL.md` automatically if one does not exist yet
 - Existing user `SOUL.md` files are never overwritten
-- Hermes loads `SOUL.md` only from `HERMES_HOME`
+- Hermes loads `SOUL.md` only from `HERMES_HOME`, or from `soul.url_template` / `soul.url` when configured (per-URL cache, then the global soul, then the local file are the fallbacks — see [Remote SOUL.md](../configuration.md#remote-soulmd))
 - Hermes does not look in the current working directory for `SOUL.md`
-- If `SOUL.md` exists but is empty, or cannot be loaded, Hermes falls back to a built-in default identity
-- If `SOUL.md` has content, that content is injected verbatim after security scanning and truncation
+- If the remote source and `SOUL.md` both yield nothing, Hermes falls back to a built-in default identity
+- If either source has content, that content is injected verbatim after security scanning and truncation (remote content is scanned as untrusted and blocked on a hit)
 - SOUL.md is **not** duplicated in the context files section — it appears only once, as the identity
 
 That makes `SOUL.md` a true per-user or per-instance identity, not just an additive layer.

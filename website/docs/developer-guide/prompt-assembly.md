@@ -185,11 +185,16 @@ not a live mid-session mutation of a frozen prompt.
 
 ## How SOUL.md appears in the prompt
 
-`SOUL.md` lives at `~/.hermes/SOUL.md` and serves as the agent's identity — the very first section of the system prompt. The loading logic in `prompt_builder.py` works as follows:
+`SOUL.md` normally lives at `~/.hermes/SOUL.md` and serves as the agent's identity — the very first section of the system prompt. With `soul.url_template` / `soul.url` set, `agent/soul_source.py` fetches it over HTTP(S) (bounded by `context_file_read_timeout`) and caches the last good copy per resolved URL under `<home>/cache/remote_soul/`. The session's `SoulScope` (platform, chat id, session id, user id) fills the template, which is tried before the global URL; the loader then tries that cache → the URL → the local file. The loading logic in `prompt_builder.py` works as follows:
 
 ```python
 # From agent/prompt_builder.py (simplified)
-def load_soul_md() -> Optional[str]:
+def load_soul_md(soul_scope=None) -> Optional[str]:
+    remote = _load_remote_soul(home, soul_scope)  # session template then soul.url (+ cache)
+    if remote is not None:
+        content, origin, cache_path, session_scoped = remote
+        content = _scan_context_content(content, "SOUL.md", user_authored=False)  # remote is untrusted: BLOCK on a hit
+        return _truncate_content(content, "SOUL.md", read_path=cache_path)
     soul_path = get_hermes_home() / "SOUL.md"
     if not soul_path.exists():
         return None
@@ -199,9 +204,9 @@ def load_soul_md() -> Optional[str]:
     return content
 ```
 
-When `load_soul_md()` returns content, it replaces the hardcoded `DEFAULT_AGENT_IDENTITY`. The `build_context_files_prompt()` function is then called with `skip_soul=True` to prevent SOUL.md from appearing twice (once as identity, once as a context file).
+When `load_soul_md()` returns content, it replaces the hardcoded `DEFAULT_AGENT_IDENTITY`. The `build_context_files_prompt()` function is then called with `skip_soul=True` to prevent SOUL.md from appearing twice (once as identity, once as a context file). A blocked remote layer logs a warning, falls through to the next layer (a blocked session soul to the global soul, then the local file), and never injects the `[BLOCKED: …]` marker as the identity.
 
-If `SOUL.md` doesn't exist, the system falls back to:
+If neither the remote nor the local `SOUL.md` supplies content, the system falls back to:
 
 ```
 You are Hermes Agent, built by Nous Research. Be direct: match the length
@@ -237,7 +242,7 @@ def build_context_files_prompt(cwd=None, skip_soul=False):
     if project_context:
         sections.append(project_context)
 
-    # SOUL.md from HERMES_HOME (independent of project context)
+    # SOUL.md from HERMES_HOME (or soul.url), independent of project context
     if not skip_soul:
         soul_content = load_soul_md()
         if soul_content:

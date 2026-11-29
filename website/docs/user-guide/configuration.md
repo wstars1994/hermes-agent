@@ -988,9 +988,9 @@ soul:
 ```
 
 Both keys accept only `http://` / `https://` URLs. `url_template` interpolates the live session's
-identity — `{platform}`, `{chat_id}`, `{session_id}` and `{user_id}` — with each value
-percent-encoded, so a chat id can never add a path segment or host. The template is resolved once
-per session build and tried before `url`:
+identity — `{platform}`, `{chat_id}`, `{session_id}`, `{user_id}` and `{session_key}` — with each
+value percent-encoded, so a chat id can never add a path segment or host. The template is resolved
+once per session build and tried before `url`:
 
 - `{chat_id}` is the messaging conversation id — one soul per chat. In a private chat that is one
   person; in a group, every member shares the chat's soul.
@@ -999,6 +999,13 @@ per session build and tried before `url`:
   agent keeps the identity of whoever started it.
 - `{session_id}` is the Hermes session id and works on every surface, including the CLI/TUI where
   there is no chat id.
+- `{session_key}` is the gateway's stable per-conversation key — on the API server the client's
+  declared `X-Hermes-Session-Key`, the stable per-channel identity a multi-user frontend sends. It
+  survives `/new` (unlike `{session_id}`) and is the right placeholder for "one soul per frontend
+  channel/user". On the API server keep it constant for a session: `/v1/responses` and `/v1/runs`
+  record the first key on the session row and the server resolves that recorded key first, so a
+  later request's different header cannot change the prompt mid-conversation.
+  `/v1/chat/completions` records no declared key, so its client must keep the key constant itself.
 - A template whose referenced value is empty on this surface (for example `{chat_id}` on the CLI)
   is skipped and `url` answers; a template with an unknown placeholder is ignored with a warning.
 
@@ -1006,6 +1013,12 @@ The fetch is bounded by `context_file_read_timeout` (default `5.0` seconds), and
 than 1 MB is treated as a failed fetch. Every resolved URL has its own cache file under
 `<home>/cache/remote_soul/`, so changing the URL — or the chat — refetches immediately, and
 requests inside `cache_ttl_seconds` are served from that cache without touching the network.
+
+Keep placeholders in the URL path or query, never in the host: values are client-controlled
+(`{session_key}` especially, since any API-key holder may send one), so a template like
+`https://{session_key}.example.com/...` would let a client widen which host the server fetches.
+The server fetches without the client's credentials, so a value's reach is only as protected as
+the template's own origin — do not put per-user secrets behind a guessable key.
 
 The fallback ladder is session cache → session URL → global cache → global URL → local `SOUL.md` →
 the built-in default identity. Until the first successful fetch, an offline machine pays one

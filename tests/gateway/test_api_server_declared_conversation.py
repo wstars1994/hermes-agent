@@ -147,6 +147,34 @@ class TestConversationBoundariesRotate:
         assert a._declared_conversation_session(KEY) == "sess-live"
 
 
+class TestSessionBoundKey:
+    """The key a session was first declared with outlives later request headers."""
+
+    def test_recorded_key_is_returned(self, adapter):
+        a, db = adapter
+        _seed(db, "sess-live")
+        assert a._session_bound_key("sess-live") == KEY
+
+    def test_unrecorded_session_answers_none(self, adapter):
+        a, db = adapter
+        _seed(db, "sess-live", key=None)
+        assert a._session_bound_key("sess-live") is None
+        assert a._session_bound_key("missing") is None
+        assert a._session_bound_key(None) is None
+
+    def test_missing_store_answers_none(self, adapter, monkeypatch):
+        a, _ = adapter
+        monkeypatch.setattr(a, "_ensure_store", lambda: None)
+        assert a._session_bound_key("sess-live") is None
+
+    def test_storage_error_answers_none(self, adapter, monkeypatch):
+        a, _ = adapter
+        store = MagicMock()
+        store.sessions.get.side_effect = RuntimeError("db down")
+        monkeypatch.setattr(a, "_store_beside", lambda _db: store)
+        assert a._session_bound_key("sess-live") is None
+
+
 class TestBindDeclaredConversation:
     def test_bind_makes_the_row_resolvable(self, adapter):
         """Without the bind the row is written unkeyed and is invisible."""

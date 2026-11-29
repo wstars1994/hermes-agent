@@ -291,5 +291,49 @@ def test_scope_for_agent_uses_the_session_identity():
         _chat_id = "chat-1"
         session_id = "sess-1"
         _user_id = "user-1"
+        _gateway_session_key = "agent:main:telegram:dm:chat-1"
 
-    assert scope_for_agent(_Agent()) == SoulScope("telegram", "chat-1", "sess-1", "user-1")
+    assert scope_for_agent(_Agent()) == SoulScope(
+        "telegram", "chat-1", "sess-1", "user-1", "agent:main:telegram:dm:chat-1")
+
+
+def test_url_template_uses_the_session_key(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    with _soul_server("# Keyed soul\n") as (base, state):
+        _write_config(home, template=f"{base}/souls/{{session_key}}.md")
+
+        assert prompt_builder.load_soul_md(
+            soul_scope=SoulScope(session_key="agent:main:webui:dm:user-42")) == "# Keyed soul"
+        assert state["paths"] == ["/souls/agent%3Amain%3Awebui%3Adm%3Auser-42.md"]
+
+
+def test_template_without_a_session_key_falls_back_to_the_global_url(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    with _soul_server("# global\n") as (base, state):
+        _write_config(home, f"{base}/SOUL.md", template=f"{base}/souls/{{session_key}}.md",
+                      cache_ttl_seconds=300)
+
+        assert prompt_builder.load_soul_md(soul_scope=SoulScope(chat_id="c1")) == "# global"
+        assert state["paths"] == ["/SOUL.md"]
+
+
+def test_identity_parts_wires_the_agents_session_key_into_the_template(tmp_path, monkeypatch):
+    from agent.system_prompt import _identity_parts
+
+    home = _home(tmp_path, monkeypatch)
+
+    class _Agent:
+        platform = "api_server"
+        _chat_id = ""
+        session_id = "sess-1"
+        _user_id = ""
+        _gateway_session_key = "agent:main:webui:dm:user-42"
+        skip_context_files = False
+        load_soul_identity = True
+
+    with _soul_server(lambda path: (200, f"# {path}\n")) as (base, state):
+        _write_config(home, template=f"{base}/souls/{{session_key}}.md")
+        parts, soul_loaded = _identity_parts(_Agent(), None)
+
+    assert parts == ["# /souls/agent%3Amain%3Awebui%3Adm%3Auser-42.md"] and soul_loaded is True
+    assert state["paths"] == ["/souls/agent%3Amain%3Awebui%3Adm%3Auser-42.md"]

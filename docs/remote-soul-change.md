@@ -44,6 +44,7 @@ soul:
 | `{user_id}` | 发送者 ID；群聊要做到每人一份时使用 |
 | `{platform}` | `telegram` / `discord` / `wechat` / `cli` / `tui` … |
 | `{session_id}` | Hermes 会话 ID，所有界面都有 |
+| `{session_key}` | 网关的稳定会话键（API Server 即 `X-Hermes-Session-Key`），跨 `/new` 稳定；多用户前端“每频道一份 soul”用它 |
 
 - 占位符值会做 URL 百分号编码（例如 `../../admin` → `..%2F..%2Fadmin`），不能借此穿越路径或篡改主机。
 - 模板中引用的值在当前界面为空（如 CLI 没有 `{chat_id}`）时，该模板被跳过，直接走全局 `url`。
@@ -72,6 +73,8 @@ soul:
 - 群聊默认一个会话共用一个 agent，`{chat_id}` 对全群相同 → 整群共享一份 soul。
 - 群内每人一份：开启 `group_sessions_per_user`，模板改用 `{user_id}`。
 - CLI/TUI 没有 `chat_id`；按会话区分请用 `{session_id}`，否则回退到全局 `url`。
+- API Server（Open WebUI 等多用户前端）：用 `{session_key}`（即 `X-Hermes-Session-Key`）做“每频道/每人一份”，它跨 `/new` 稳定；`{session_id}` 会随 `/new` 轮换，`{chat_id}`/`{user_id}` 在该适配器上为空。
+  - 同一会话内必须保持 key 不变：`/v1/responses`、`/v1/runs` 会把首个 key 记录到会话行，服务端解析时以**行上已记录的 key** 为准，后到的不同 header 不会改变系统提示词；`/v1/chat/completions` 不记录 declared key，客户端需自行保持 key 恒定。
 
 ### 2.6 `/context` 展示
 
@@ -85,8 +88,8 @@ soul:
 
 ### 3.1 新增 `agent/soul_source.py`
 
-- `SoulScope`：一次会话的身份快照（`platform` / `chat_id` / `session_id` / `user_id`）。
-- `scope_for_agent(agent)`：从 `agent.platform`、`agent._chat_id`、`agent.session_id`、`agent._user_id` 组装。
+- `SoulScope`：一次会话的身份快照（`platform` / `chat_id` / `session_id` / `user_id` / `session_key`）。
+- `scope_for_agent(agent)`：从 `agent.platform`、`agent._chat_id`、`agent.session_id`、`agent._user_id`、`agent._gateway_session_key` 组装。
 - `iter_remote_souls(home, scope)`：按优先级逐个产出可用远程副本（会话模板 → 全局 URL），便于上层在扫描拦截后继续尝试下一层。
 - 每个解析后的 URL 使用独立缓存：`<home>/cache/remote_soul/<sha256(url)[:16]>.json`，包含 URL、内容、`fetched_at`、ETag、Last-Modified，原子写入、`0600`。
 - HTTP 客户端：`requests`，连接/读取超时来自 `context_file_read_timeout`，整体再加 `run_bounded_sync` 墙钟上限；响应体超过 1 MB 视为失败；ETag / Last-Modified 条件请求；支持 `charset`，缺省按 UTF-8。
@@ -110,6 +113,13 @@ soul:
 - `list_context_file_sources(..., soul_scope=None)`，`context_file_sources_for_agent(agent)` 从 live agent 生成 scope。
 - 根据 `session_scoped` 输出不同 label，其余状态判定不变。
 
+### 3.6 `gateway/platforms/api_server.py`（会话身份稳定性）
+
+- `_create_agent` 构造 agent 前，用 `_session_bound_key(session_id)` 读取会话行上已记录的 `session_key`；非空则覆盖请求 header 的值，再传给 `_select_agent_runtime` 与 `AIAgent(gateway_session_key=...)`。
+- 效果：同一会话内后续请求即使携带不同的 `X-Hermes-Session-Key`，soul 模板与记忆作用域仍按会话首次声明的 key 解析，系统提示词前缀不在会话中途改变。
+- 只有 `/v1/responses`、`/v1/runs` 会把 declared key 写入会话行（既有行为），因此覆盖在首次请求之后生效；`/v1/chat/completions` 的行没有 key，行为保持不变。
+- 读取失败（存储异常）静默回退到请求值，不阻断请求。
+
 ### 3.5 配置默认值结构
 
 `hermes_cli/config_defaults.py` 触发了 code-health 的 `FILE_LINES` 上限（文件已超过 2000 行，禁止继续增长）。按仓库规定的抵消方式改为包结构：
@@ -125,7 +135,8 @@ soul:
 
 | 文件 | 改动 |
 |---|---|
-| `agent/soul_source.py` | 新增：模板渲染、身份快照、拉取、缓存、回退迭代 |
+| `agent/soul_source.py` | 新增：模板渲染、身份快照、拉取、缓存、回退迭代；占位符含 `{session_key}` |
+| `gateway/platforms/api_server.py` | `_session_bound_key`：会话行记录的 key 优先于请求 header |
 | `agent/prompt_builder.py` | `load_soul_md` / `_load_remote_soul` / `build_context_files_prompt` 支持会话 scope，逐层扫描回退 |
 | `agent/system_prompt.py` | 从 agent 提取 scope 并传入身份槽与上下文文件 |
 | `agent/context_file_sources.py` | `/context` 展示会话/全局来源 |
@@ -160,7 +171,8 @@ soul:
 
 - 远程内容按不可信输入处理，命中 context-scope 注入模式即拒绝该层。
 - 远程层全部被拦截时回退本地文件，不会把 `[BLOCKED: …]` 当作身份注入。
-- 占位符值强制 URL 编码，避免路径穿越与主机注入。
+- 占位符值强制 URL 编码，避免路径穿越与主机注入；占位符应放在 path/query，模板 host 不应包含占位符（客户端可自选 `{session_key}`，否则会扩大可取主机范围）。
+- `{session_key}` 由持有 API key 的客户端自选，服务端抓取时不带用户凭据；按 key 区分敏感内容时，模板源站需自行鉴权。
 - 只接受 `http(s)`；拒绝云元数据地址；内网/回环保持可用（配置由用户自己掌握）。
 - 日志中的 URL 去除 query/fragment；异常文本只 debug 记录；缓存文件 `0600`。
 - 拉取有墙钟上限和 1 MB 体积上限，避免拖慢会话构建或写入超大文件。
@@ -189,5 +201,4 @@ soul:
 - 群聊按 `{chat_id}` 会共享一份 soul；每人一份需要 `group_sessions_per_user` + `{user_id}`。
 - 按聊天缓存的 JSON 文件不会自动清理；单个文件很小，但聊天很多时会持续累积，后续可加保留期清理。
 - 没有提供 CLI 清理/强制刷新命令；目前依赖 `cache_ttl_seconds` 与 `hermes sessions refresh-prompts`。
-- 未提供 `{session_key}` 占位符；需要的话可以再加。
 - 子代理不继承父会话的 chat 身份（普通子代理本就不加载 soul）。

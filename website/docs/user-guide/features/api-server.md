@@ -772,6 +772,8 @@ X-Hermes-Session-Key: agent:main:webui:dm:user-42
 
 Rules: max 256 chars, control characters (`\r`, `\n`, `\x00`) are rejected, and the value is echoed back on responses (JSON + SSE). `/v1/capabilities` advertises support via `"session_key_header": "X-Hermes-Session-Key"`. Without the key, Honcho's `per-session` strategy produces a different scope per `session_id` — exactly the behavior Hermes had before.
 
+The same key scopes the remote identity file: `soul.url_template` accepts `{session_key}`, so a multi-user frontend can serve each channel its own `SOUL.md` (see [Remote SOUL.md](../configuration.md#remote-soulmd)). It is stable across `/new`, unlike `{session_id}`. `/v1/responses` and `/v1/runs` record the first key on the session row and the server uses that recorded key even if a later request sends a different one, so the system prompt cannot flip mid-conversation; `/v1/chat/completions` records no declared key, so keep the key constant within one session.
+
 Automatic recall follows the **transcript**: the memory provider is initialised once per session and kept across requests, so a continued session (`X-Hermes-Session-Id`, `previous_response_id`, or a declared `X-Hermes-Session-Key` conversation) receives the recall the provider prepared after the previous turn, exactly like a Telegram or Discord chat does. A request without any continuation starts a fresh session and, like the first turn of any new CLI session, has nothing queued yet. Idle sessions release their provider after the same idle TTL as the gateway agent cache (`agent.agent_cache.idle_ttl_secs`, default one hour).
 
 ## System Prompt Handling

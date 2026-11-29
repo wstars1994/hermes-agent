@@ -3142,3 +3142,21 @@ class TestCreateAgentModelRecovery:
         )
         adapter._create_agent(session_id="s2", gateway_session_key="ch")
         assert captured[1]["model"] == "anthropic/claude-opus-4.6"
+
+    def test_create_agent_prefers_the_sessions_recorded_key(self, monkeypatch):
+        """A session keeps the conversation identity it was declared with: the row's key wins
+        over a later request's header, so a ``soul.url_template`` prompt stays byte-stable."""
+        captured = []
+
+        class FakeAgent:
+            def __init__(self, **kwargs):
+                captured.append(dict(kwargs))
+
+        _patch_create_agent_runtime(monkeypatch, {}, FakeAgent)
+        adapter = APIServerAdapter(PlatformConfig(enabled=True))
+        monkeypatch.setattr(adapter, "_ensure_store", lambda: None)
+        monkeypatch.setattr(adapter, "_session_bound_key", lambda _sid: "recorded-key")
+
+        adapter._create_agent(session_id="s1", gateway_session_key="header-key")
+
+        assert captured[0]["gateway_session_key"] == "recorded-key"

@@ -185,7 +185,7 @@ not a live mid-session mutation of a frozen prompt.
 
 ## How SOUL.md appears in the prompt
 
-`SOUL.md` normally lives at `~/.hermes/SOUL.md` and serves as the agent's identity — the very first section of the system prompt. With `soul.url_template` / `soul.url` set, `agent/soul_source.py` fetches it over HTTP(S) (bounded by `context_file_read_timeout`) and caches the last good copy per resolved URL under `<home>/cache/remote_soul/`. The session's `SoulScope` (platform, chat id, session id, user id) fills the template, which is tried before the global URL; the loader then tries that cache → the URL → the local file. The loading logic in `prompt_builder.py` works as follows:
+`SOUL.md` normally lives at `~/.hermes/SOUL.md` and serves as the agent's identity — the very first section of the system prompt. With `soul.url_template` / `soul.url` set, `agent/soul_source.py` fetches it over HTTP(S) (bounded by `context_file_read_timeout`) and caches the last good copy per resolved URL under `<home>/cache/remote_soul/`. The session's `SoulScope` (platform, chat id, session id, user id, and the gateway's stable session key — `X-Hermes-Session-Key` on the API server) fills the template, which is tried before the global URL; the loader then tries that cache → the URL → the local file. The loading logic in `prompt_builder.py` works as follows:
 
 ```python
 # From agent/prompt_builder.py (simplified)

@@ -5,9 +5,11 @@ owns the network fetch and the on-disk cache; ``agent.prompt_builder.load_soul_m
 the identity-slot contract (injection scan, truncation, fallback to the local file).
 
 Per-session identity: ``soul.url_template`` interpolates the session's ``{platform}`` /
-``{chat_id}`` / ``{session_id}`` / ``{user_id}`` (percent-encoded), so each conversation can read
-its own soul. The template is tried before the global ``soul.url``; a template that this session
-cannot resolve is skipped.
+``{chat_id}`` / ``{session_id}`` / ``{user_id}`` / ``{session_key}`` (percent-encoded), so each
+conversation can read its own soul. ``{session_key}`` is the gateway's stable per-conversation
+key — on the API server the client's declared ``X-Hermes-Session-Key`` — stable across ``/new``,
+unlike the rotating ``session_id``. The template is tried before the global ``soul.url``; a
+template that this session cannot resolve is skipped.
 
 Fallback ladder: a fresh cache -> the remote URL -> the last successful cache, for the session URL
 and then the global URL. When those fail the caller reads ``<home>/SOUL.md`` and finally the
@@ -41,7 +43,7 @@ MAX_REMOTE_BYTES = 1_000_000
 _CACHE_DIR = "remote_soul"
 _URL_SCHEMES = ("http", "https")
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
-_PLACEHOLDERS = frozenset({"platform", "chat_id", "session_id", "user_id"})
+_PLACEHOLDERS = frozenset({"platform", "chat_id", "session_id", "user_id", "session_key"})
 
 # URLs already warned about, so a broken ``soul.url`` does not log on every session build.
 _WARNED_URLS: set[str] = set()
@@ -72,22 +74,31 @@ class SoulScope:
     chat_id: str = ""
     session_id: str = ""
     user_id: str = ""
+    #: The gateway's stable per-conversation key (API server: ``X-Hermes-Session-Key``).
+    session_key: str = ""
 
     def values(self) -> dict[str, str]:
         return {
             "platform": self.platform, "chat_id": self.chat_id,
             "session_id": self.session_id, "user_id": self.user_id,
+            "session_key": self.session_key,
         }
 
 
 def scope_for_agent(agent: Any) -> SoulScope:
     """Session identity for a live agent; fields this surface does not carry stay empty."""
-    return SoulScope(
+    scope = SoulScope(
         platform=str(getattr(agent, "platform", "") or ""),
         chat_id=str(getattr(agent, "_chat_id", "") or ""),
         session_id=str(getattr(agent, "session_id", "") or ""),
         user_id=str(getattr(agent, "_user_id", "") or ""),
+        session_key=str(getattr(agent, "_gateway_session_key", "") or ""),
     )
+    # Debug aid for ``soul.url_template`` resolution: which stable conversation key (and rotating
+    # runtime id) this surface actually carries. Ids only — never the chat/user identity itself.
+    logger.info("soul scope: platform=%s session_id=%s session_key=%s",
+                scope.platform or "-", scope.session_id or "-", scope.session_key or "-")
+    return scope
 
 
 @dataclass(frozen=True)

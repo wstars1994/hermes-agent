@@ -71,9 +71,11 @@ Adding one: register in that table (no `if name == ...` chain); `tools/todo_tool
   Never load an install-tree `AGENTS.md` as project context (PR #64611); subdirectory hints reject
   paths outside the working dir so `~/.codex/AGENTS.md` / `~/.claude/CLAUDE.md` never mix in.
   The identity slot may also come from `soul.url_template` (the session's `{platform}` /
-  `{chat_id}` / `{session_id}` / `{user_id}`) and then `soul.url` (`agent/soul_source.py`):
-  resolved once per session build behind a per-URL, per-profile cache, scanned as untrusted,
-  then the same local fallback.
+  `{chat_id}` / `{session_id}` / `{user_id}` / `{session_key}`) and then `soul.url`
+  (`agent/soul_source.py`): resolved once per session build behind a per-URL, per-profile cache,
+  scanned as untrusted, then the same local fallback. `{session_key}` is the gateway's stable
+  conversation key (`X-Hermes-Session-Key` on the API server); the API edge resolves a session's
+  recorded key before the request's header so the prompt prefix cannot flip mid-conversation.
 - **`_last_resolved_tool_names` is a process-global in `model_tools.py`.** `_run_single_child()`
   in `tools/delegate_tool.py` saves/restores it around subagent execution; code reading it may see
   a temporarily stale value during child runs.

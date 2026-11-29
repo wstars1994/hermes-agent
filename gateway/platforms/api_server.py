@@ -1635,6 +1635,27 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return None
         return str(found.session.session_id) if found and found.session.session_id else None
 
+    def _session_bound_key(self, session_id: Optional[str]) -> Optional[str]:
+        """The declared conversation key already recorded on *session_id*'s row, if any.
+
+        A session keeps the identity it was first declared with: the row's key wins over a later
+        request's header, so a prompt built from ``soul.url_template`` (and the memory scope) cannot
+        flip mid-conversation and break the provider's cached prefix. Only routes that record a
+        declared key (``/v1/responses``, ``/v1/runs``) have one on the row; other rows answer None.
+        """
+        sid = str(session_id or "").strip()
+        db = self._ensure_store() if sid else None
+        store = self._store_beside(db) if db is not None else None
+        if store is None:
+            return None
+        try:
+            row = store.sessions.get(sid)
+        except Exception:
+            logger.debug("[%s] session-key lookup failed for %s", self.name, sid, exc_info=True)
+            return None
+        key = getattr(row, "session_key", None) if row is not None else None
+        return key.strip() if isinstance(key, str) and key.strip() else None
+
     def _bind_declared_conversation(
         self, session_id: Optional[str], gateway_session_key: Optional[str]) -> None:
         """Record the declared conversation key on the session row (AIAgent writes it unkeyed);
@@ -2190,8 +2211,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         room_execution_policy: Optional[dict[str, Any]] = None) -> Any:
         """Create an AIAgent from the gateway runtime config + platform toolsets.
         ``gateway_session_key`` persists across transcripts (memory scope), unlike ``session_id``;
-        ``route`` / ``session_model`` are mutually exclusive; ``confirmed_runtime_lock`` beats the
-        session ``/model`` override, disables the fallback chain and fails closed."""
+        a key already recorded on the session row wins over the caller's, so a declared
+        conversation keeps one identity. ``route`` / ``session_model`` are mutually exclusive;
+        ``confirmed_runtime_lock`` beats the session ``/model`` override, disables the fallback
+        chain and fails closed."""
         from run_agent import AIAgent
         from gateway.run import (
             _checkpoint_agent_kwargs, _current_max_iterations, _resolve_runtime_agent_kwargs,
@@ -2208,6 +2231,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         from agent.primary_auth_fallback import RUNTIME_KEY, attach_primary_auth_failure, failure_for_route, route_snapshot
         _primary_auth_failure, resolved_route = runtime_kwargs.pop(RUNTIME_KEY, None), route_snapshot(runtime_kwargs)
         request_reasoning_config, request_service_tier = _request_reasoning_config(model_options), _request_service_tier(model_options)
+        # A session keeps the conversation identity it was declared with: the row's key wins over a
+        # later request's header, so the soul scope (prompt prefix) and memory scope stay stable.
+        gateway_session_key = self._session_bound_key(session_id) or gateway_session_key
         model, session_override, request_model, request_provider = self._select_agent_runtime(
             runtime_kwargs, model,
             requested_model=requested_model, requested_provider=requested_provider, route=route,

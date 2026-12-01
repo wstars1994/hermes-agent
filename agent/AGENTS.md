@@ -76,6 +76,8 @@ Adding one: register in that table (no `if name == ...` chain); `tools/todo_tool
   scanned as untrusted, then the same local fallback. `{session_key}` is the gateway's stable
   conversation key (`X-Hermes-Session-Key` on the API server); the API edge resolves a session's
   recorded key before the request's header so the prompt prefix cannot flip mid-conversation.
+  While this feature is on a branch, every change to it updates `docs/remote-soul-change.md` in the
+  same commit (that file's § "文档维护约定" says which section maps to which kind of change).
 - **`_last_resolved_tool_names` is a process-global in `model_tools.py`.** `_run_single_child()`
   in `tools/delegate_tool.py` saves/restores it around subagent execution; code reading it may see
   a temporarily stale value during child runs.

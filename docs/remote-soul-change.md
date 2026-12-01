@@ -2,7 +2,9 @@
 
 状态：已在分支 `feat/remote-soul` 实现（相对 `main`）
 
-范围：`agent/` 的 SOUL.md 身份加载链路、配置项、`/context` 展示、文档与测试。
+范围：`agent/` 的 SOUL.md 身份加载链路、API Server 的会话身份稳定性、配置项、`/context` 展示、文档与测试。
+
+> **维护约定**：本分支后续每次改动源码，都要同步更新本文档 —— 见 [§9 文档维护约定](#9-文档维护约定)。
 
 ---
 
@@ -113,14 +115,14 @@ soul:
 - `list_context_file_sources(..., soul_scope=None)`，`context_file_sources_for_agent(agent)` 从 live agent 生成 scope。
 - 根据 `session_scoped` 输出不同 label，其余状态判定不变。
 
-### 3.6 `gateway/platforms/api_server.py`（会话身份稳定性）
+### 3.5 `gateway/platforms/api_server.py`（会话身份稳定性）
 
 - `_create_agent` 构造 agent 前，用 `_session_bound_key(session_id)` 读取会话行上已记录的 `session_key`；非空则覆盖请求 header 的值，再传给 `_select_agent_runtime` 与 `AIAgent(gateway_session_key=...)`。
 - 效果：同一会话内后续请求即使携带不同的 `X-Hermes-Session-Key`，soul 模板与记忆作用域仍按会话首次声明的 key 解析，系统提示词前缀不在会话中途改变。
 - 只有 `/v1/responses`、`/v1/runs` 会把 declared key 写入会话行（既有行为），因此覆盖在首次请求之后生效；`/v1/chat/completions` 的行没有 key，行为保持不变。
 - 读取失败（存储异常）静默回退到请求值，不阻断请求。
 
-### 3.5 配置默认值结构
+### 3.6 配置默认值结构
 
 `hermes_cli/config_defaults.py` 触发了 code-health 的 `FILE_LINES` 上限（文件已超过 2000 行，禁止继续增长）。按仓库规定的抵消方式改为包结构：
 
@@ -152,8 +154,11 @@ soul:
 | `website/docs/user-guide/features/personality.md` | 同上 |
 | `website/docs/reference/slash-commands.md` | `/context` 可能刷新缓存 |
 | `website/docs/user-guide/features/tool-search.md` | 模块路径更新 |
-| `tests/agent/test_remote_soul.py` | 新增 19 个行为契约测试 |
+| `website/docs/user-guide/features/api-server.md` | `X-Hermes-Session-Key` 同时作为 soul 作用域；行上记录的 key 优先 |
+| `tests/agent/test_remote_soul.py` | 新增 22 个行为契约测试 |
 | `tests/agent/test_system_prompt.py` | 测试桩接受新增的 `soul_scope` 参数 |
+| `tests/gateway/test_api_server.py` | `_create_agent` 采用会话行上记录的 key |
+| `tests/gateway/test_api_server_declared_conversation.py` | `_session_bound_key` 的 4 个契约测试（有记录/无记录/无 store/存储异常） |
 
 ---
 
@@ -181,14 +186,33 @@ soul:
 
 ## 7. 验证
 
-已执行：
+### 7.1 测试面
 
-- `scripts/run_tests.sh tests/agent/test_remote_soul.py` → **19 passed**
-- 相关既有套件（prompt builder、system prompt、soul 隔离/迁移、profile home、delegation、docs drift）→ **159 passed**
-- `scripts/check` → **22/22 项通过**（含 code-health、ruff、config readers/writers、packaged imports、compat shims 等）
+| 套件 | 覆盖 |
+|---|---|
+| `tests/agent/test_remote_soul.py` | 22 个用例：模板渲染与百分号编码、占位符缺值跳过、未知占位符、回退链各层、注入扫描逐层跳过、缓存命中/TTL/条件请求、体积与超时上限、`/context` label |
+| `tests/gateway/test_api_server_declared_conversation.py::TestSessionBoundKey` | 4 个用例：行上有记录 / 无记录 / 无 store / 存储异常 |
+| `tests/gateway/test_api_server.py::test_create_agent_prefers_the_sessions_recorded_key` | `_create_agent` 采用行上记录的 key 而非请求 header |
+| `tests/agent/test_system_prompt.py` | 测试桩接受 `soul_scope` 参数 |
+
+### 7.2 执行记录
+
+此前在可用环境上执行过（功能实现时）：
+
+- `scripts/run_tests.sh tests/agent/test_remote_soul.py` → 19 passed（当时的用例数；之后随 `{session_key}` 增补到 22，新增用例未在同一环境复跑）
+- 相关既有套件（prompt builder、system prompt、soul 隔离/迁移、profile home、delegation、docs drift）→ 159 passed
+- `scripts/check` → 22/22 项通过
 - `scripts/ci/check_docs_drift.py` → ok
 
-已知与本改动无关的 Windows 环境失败（均已在未修改的 HEAD 上复现）：
+**当前状态（2026-12-01）：未复跑。** 本机 `scripts/run_tests.sh` 在环境准备阶段即失败，与本改动无关：
+
+```
+uv lock: pilk==0.2.4 has no publish time → hermes-agent[silk] unsatisfiable
+```
+
+配置的包索引不返回 upload time，而 Hermes 的 3 天 release-age 检查需要它。需要换到 `https://pypi.org/simple` 或提供上传时间的镜像（`UV_INDEX_URL`）后重跑 §9.3 的三条命令。
+
+已知与本改动无关的 Windows 环境失败（此前均已在未修改的 HEAD 上复现）：
 
 - `tests/agent/test_context_file_sources.py`：`../` 与 `..\` 路径分隔符断言
 - `tests/agent/test_safe_worker_policy.py::...[ordinary]`：本地插件发现差异
@@ -202,3 +226,40 @@ soul:
 - 按聊天缓存的 JSON 文件不会自动清理；单个文件很小，但聊天很多时会持续累积，后续可加保留期清理。
 - 没有提供 CLI 清理/强制刷新命令；目前依赖 `cache_ttl_seconds` 与 `hermes sessions refresh-prompts`。
 - 子代理不继承父会话的 chat 身份（普通子代理本就不加载 soul）。
+
+---
+
+## 9. 文档维护约定
+
+本文档是这条特性在本分支上的单一改动记录。**本分支每次再动源码，都在同一个提交里更新本文档**，不要留到合并前补。
+
+### 9.1 每次改动要同步的位置
+
+| 改动类型 | 需要更新的章节 |
+|---|---|
+| 新增/删除/重命名源码文件 | §4 文件清单（一行一个文件 + 一句改动说明） |
+| 新增或改名配置键 | §2.1 配置示例、§5 兼容性（是否需要 `_config_version`） |
+| 新增模板占位符或改变其取值来源 | §2.2 占位符表、§3.1、§6 安全（编码与可取主机范围） |
+| 改变回退顺序或某层的跳过条件 | §2.4 回退链、§3.2 |
+| 改变加载时机、缓存键或 TTL 行为 | §2.3 加载时机、§3.1 缓存段 |
+| 改变 `/context` 的 label 或状态判定 | §2.6、§3.4 |
+| 改变会话身份（`session_key`）的解析优先级 | §2.5、§3.5、§6 |
+| 新增/删除测试 | §7 验证（更新实际数字，不要写约数） |
+| 发现新的已知问题或放弃某个方案 | §8 已知限制 |
+
+### 9.2 更新规则
+
+- §7 的测试数与通过数必须是**本次实际跑出来的结果**；没跑就写「未验证」，不要沿用上一次的数字。
+- §4 文件清单与 `git diff --stat $(git merge-base main HEAD) HEAD` 的文件集合保持一致（本文档自身除外）。
+- 章节编号保持连续；插入新小节时顺延后面的编号。
+- 删掉的行为要从文档里删除，而不是另起一段说明「已不再如此」——本文档描述的是当前状态，不是演进史。唯一例外是 §5 里对用户有迁移影响的变化。
+- 本文档面向这条特性的实现者与评审者；用户可见行为同时要落到 `website/docs/`，两边不要只改一边。
+
+### 9.3 提交前自检
+
+```bash
+B=$(git merge-base main HEAD)
+git diff --stat $B HEAD                       # 文件集合是否都在 §4
+bash scripts/run_tests.sh tests/agent/test_remote_soul.py   # §7 的数字
+python scripts/check                          # code-health / 配置键 / docs drift
+```
